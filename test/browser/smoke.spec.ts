@@ -1,4 +1,36 @@
 import { expect, test } from "./fixture";
+import { tableFixture } from "./table-fixture";
+
+test("Dominoes: drawing adds a tile to the phone player's hand", async ({
+  page,
+  origin,
+}) => {
+  const wire = await tableFixture(page, "dominoes");
+  const seq = wire.record.moves.findIndex(
+    (entry) =>
+      "move" in entry &&
+      typeof entry.move === "object" &&
+      entry.move !== null &&
+      "draw" in entry.move,
+  );
+  expect(seq).toBeGreaterThanOrEqual(0);
+  await page.goto(`${origin}/tables/${wire.id}`);
+  await expect(
+    page.getByText("Waiting to start", { exact: true }),
+  ).toBeVisible();
+  wire.send(seq, { you: wire.record.moves[seq]?.seat });
+  const draw = page.getByRole("button", { name: "Draw tile", exact: true });
+  await expect(draw).toBeVisible();
+  const hand = page.locator(".hand .piece");
+  const before = await hand.count();
+  await draw.click();
+  await expect(hand).toHaveCount(before + 1);
+  expect(wire.sent.at(-1)).toMatchObject({
+    t: "move",
+    seq,
+    move: { draw: true },
+  });
+});
 
 for (const type of ["Spades", "Dominoes"] as const) {
   test(`${type}: a phone plays a deal, reacts and reconnects`, async ({
@@ -68,15 +100,11 @@ for (const type of ["Spades", "Dominoes"] as const) {
       page.getByText("Reconnecting…", { exact: true }),
     ).toBeVisible();
     await expect(page.getByText("Reconnecting…", { exact: true })).toBeHidden();
-    let draws = 0;
     let moves = 0;
     let captured = false;
     const scoring = page.getByTestId("deal-result");
     const deadline = Date.now() + 65000;
-    while (
-      Date.now() < deadline &&
-      (!(await scoring.count()) || (type === "Dominoes" && draws === 0))
-    ) {
+    while (Date.now() < deadline && !(await scoring.count())) {
       const draw = page.getByRole("button", {
         name: "Draw tile",
         exact: true,
@@ -90,7 +118,6 @@ for (const type of ["Spades", "Dominoes"] as const) {
       const pass = page.getByRole("button", { name: "Pass", exact: true });
       if (await draw.isVisible()) {
         await draw.click();
-        draws++;
         moves++;
       } else if (await end.isVisible()) {
         await end.click();
@@ -123,7 +150,6 @@ for (const type of ["Spades", "Dominoes"] as const) {
       });
     await expect(scoring).toBeVisible();
     expect(moves).toBeGreaterThan(0);
-    if (type === "Dominoes") expect(draws).toBeGreaterThan(0);
     expect(errors).toEqual([]);
     await expect(page.locator("body")).toHaveJSProperty("scrollWidth", 390);
   });
